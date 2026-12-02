@@ -192,6 +192,7 @@ For security issues, follow [SECURITY.md](./SECURITY.md).
 ## Community and support
 
 - [Report a bug or request a feature](https://github.com/lokeshazad10/DrawDesign/issues)
+- Email: [lokeshazad6@gmail.com](mailto:lokeshazad6@gmail.com)
 - [Read the Code of Conduct](./CODE_OF_CONDUCT.md)
 - [View the MIT License](./LICENSE)
 
