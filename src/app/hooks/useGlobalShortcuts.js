@@ -29,6 +29,11 @@ export function useGlobalShortcuts(
       const cy = window.innerHeight / 2;
 
       if (mod) {
+        if (e.shiftKey && !e.altKey && (lower === "e" || lower === "x")) {
+          e.preventDefault();
+          onExport();
+          return;
+        }
         switch (lower) {
           case "z":
             e.preventDefault();
@@ -66,12 +71,6 @@ export function useGlobalShortcuts(
             e.preventDefault();
             currentBoard.setTool("select");
             currentBoard.selectAll();
-            return;
-          case "e":
-            if (e.shiftKey) {
-              e.preventDefault();
-              onExport();
-            }
             return;
           case "'":
             e.preventDefault();

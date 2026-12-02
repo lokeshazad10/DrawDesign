@@ -27,7 +27,7 @@ const GROUPS = [
       ["Reset zoom", "Ctrl+0"],
       ["Show grid", "Ctrl+'"],
       ["Insert image", "Toolbar button or drop a file"],
-      ["Export image", "Ctrl+Shift+E"],
+      ["Export image", "Ctrl+Shift+E / Ctrl+Shift+X"],
     ],
   },
   {

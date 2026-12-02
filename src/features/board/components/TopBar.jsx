@@ -136,7 +136,7 @@ export default function TopBar({ board, onExport, onHelp, onToast }) {
               onClick={run(onExport)}
             >
               <ImageDown size={16} /> Export image…{" "}
-              <kbd className="ml-auto text-[var(--muted)]">Ctrl+Shift+E</kbd>
+              <kbd className="ml-auto text-[var(--muted)]">Ctrl+Shift+E / X</kbd>
             </button>
             <hr className="my-1.5 mx-1 border-0 border-t border-[var(--border)]" />
             <button
