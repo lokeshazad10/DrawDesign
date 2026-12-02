@@ -18,12 +18,15 @@ import {
   stamp,
 } from "../../../shared/lib/files.js";
 import { exportScene } from "../model/useBoard.js";
+import ClearBoardDialog from "./ClearBoardDialog.jsx";
 
 export default function TopBar({ board, onExport, onHelp, onToast }) {
   const { theme, grid } = board.s;
   const [open, setOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
   const rootRef = useRef(null);
   const fileRef = useRef(null);
+  const menuButtonRef = useRef(null);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -85,18 +88,25 @@ export default function TopBar({ board, onExport, onHelp, onToast }) {
 
   const clear = () => {
     if (!board.s.elements.length) return;
-    if (
-      window.confirm("Clear the whole board? Its stored images will be removed.")
-    ) {
-      board.clearScene();
-      onToast("Board cleared");
-    }
+    setClearOpen(true);
+  };
+
+  const closeClearDialog = () => {
+    setClearOpen(false);
+    requestAnimationFrame(() => menuButtonRef.current?.focus());
+  };
+
+  const confirmClear = () => {
+    board.clearScene();
+    onToast("Board cleared");
+    closeClearDialog();
   };
 
   return (
     <>
       <div className="absolute top-3 left-3 z-11" ref={rootRef}>
         <button
+          ref={menuButtonRef}
           type="button"
           className="flex h-11 items-center gap-2 rounded-(--radius) border border-(--border) bg-(--surface) px-3 pr-3.5 shadow-(--shadow) hover:bg-(--surface-2) max-[720px]:px-3"
           aria-haspopup="menu"
@@ -214,6 +224,12 @@ export default function TopBar({ board, onExport, onHelp, onToast }) {
           <ImageDown size={16} /> Export
         </button>
       </div>
+      {clearOpen && (
+        <ClearBoardDialog
+          onCancel={closeClearDialog}
+          onConfirm={confirmClear}
+        />
+      )}
     </>
   );
 }
