@@ -87,7 +87,6 @@ export default function TopBar({ board, onExport, onHelp, onToast }) {
   };
 
   const clear = () => {
-    if (!board.s.elements.length) return;
     setClearOpen(true);
   };
 
@@ -226,6 +225,7 @@ export default function TopBar({ board, onExport, onHelp, onToast }) {
       </div>
       {clearOpen && (
         <ClearBoardDialog
+          isEmpty={!board.s.elements.length}
           onCancel={closeClearDialog}
           onConfirm={confirmClear}
         />

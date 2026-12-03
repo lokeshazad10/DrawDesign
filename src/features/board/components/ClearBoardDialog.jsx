@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-export default function ClearBoardDialog({ onCancel, onConfirm }) {
+export default function ClearBoardDialog({ isEmpty = false, onCancel, onConfirm }) {
   const dialogRef = useRef(null);
   const cancelRef = useRef(null);
 
@@ -62,7 +62,9 @@ export default function ClearBoardDialog({ onCancel, onConfirm }) {
           Clear board?
         </h2>
         <p id="clear-board-desc" className="mt-2 mb-5 text-[13px] text-(--muted)">
-          This will remove all content from the current board.
+          {isEmpty
+            ? "Your board is already empty; please draw something."
+            : "This will remove all content from the current board."}
         </p>
         <div className="flex flex-wrap justify-end gap-2.5">
           <button
@@ -71,15 +73,17 @@ export default function ClearBoardDialog({ onCancel, onConfirm }) {
             className="inline-flex h-9 items-center justify-center rounded-[10px] border border-(--border) bg-(--surface-2) px-4 font-medium text-(--text) hover:brightness-95"
             onClick={onCancel}
           >
-            Cancel
+            {isEmpty ? "OK" : "Cancel"}
           </button>
-          <button
-            type="button"
-            className="inline-flex h-9 items-center justify-center rounded-[10px] border border-transparent bg-(--danger) px-4 font-semibold text-white hover:brightness-110"
-            onClick={onConfirm}
-          >
-            Clear Board
-          </button>
+          {!isEmpty && (
+            <button
+              type="button"
+              className="inline-flex h-9 items-center justify-center rounded-[10px] border border-transparent bg-(--danger) px-4 font-semibold text-white hover:brightness-110"
+              onClick={onConfirm}
+            >
+              Clear Board
+            </button>
+          )}
         </div>
       </div>
     </div>
