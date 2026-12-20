@@ -11,6 +11,7 @@ import {
   FONT_SIZES,
   STROKE_COLORS,
 } from "../lib/constants.js";
+import { getArrowType } from "../lib/elements.js";
 
 function Segmented({ label, options, value, onChange, className = "" }) {
   return (
@@ -126,11 +127,18 @@ export default function PropertiesPanel({ board }) {
     "arrow",
   );
   const showText = hasType("text");
+  const showArrowType = hasType("arrow");
   // Corner radius applies to rectangles and diamonds, so show it when at least
   // one of them is selected.
   const showRadius = selected.some(hasRadius);
   const bg = val("backgroundColor", isShape);
   const radius = val("borderRadius", hasRadius);
+  const arrowPool = selected.filter((e) => e.type === "arrow");
+  const arrowType = !arrowPool.length
+    ? (style.arrowType ?? "sharp")
+    : arrowPool.every((e) => getArrowType(e) === getArrowType(arrowPool[0]))
+      ? getArrowType(arrowPool[0])
+      : undefined;
 
   return (
     <aside
@@ -233,6 +241,28 @@ export default function PropertiesPanel({ board }) {
               { value: 0, label: "Clean", title: "Architect: clean lines" },
               { value: 1, label: "Loose", title: "Artist: slightly loose" },
               { value: 2, label: "Wild", title: "Cartoonist: very loose" },
+            ]}
+          />
+        </section>
+      )}
+
+      {showArrowType && (
+        <section>
+          <h2 className="m-0 mb-1.5 flex justify-between text-[12px] font-medium text-(--muted)">
+            Arrow type
+          </h2>
+          <Segmented
+            label="Arrow type"
+            value={arrowType}
+            onChange={(v) => set({ arrowType: v })}
+            options={[
+              { value: "sharp", label: "Straight", title: "Straight arrow" },
+              { value: "curved", label: "Curved", title: "Curved arrow" },
+              {
+                value: "elbow",
+                label: "Elbow",
+                title: "90° orthogonal elbow arrow",
+              },
             ]}
           />
         </section>

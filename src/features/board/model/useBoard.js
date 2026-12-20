@@ -11,8 +11,11 @@ import {
   cloneElements,
   createElement,
   createImageElement,
+  findShapeAnchorSide,
+  getArrowType,
   getSelectionBounds,
   reorder,
+  routeElbowPoints,
   withMeasuredText,
 } from '../lib/elements.js';
 import { clamp } from '../lib/geometry.js';
@@ -294,7 +297,22 @@ export function useBoard({ onError } = {}) {
           for (const [k, v] of Object.entries(patch)) {
             if ((k === 'fontSize' || k === 'fontFamily') && el.type !== 'text') continue;
             if ((k === 'backgroundColor' || k === 'fillStyle') && (el.type === 'text' || el.points)) continue;
+            if (k === 'arrowType' && el.type !== 'arrow') continue;
             own[k] = v;
+          }
+          if (el.type === 'arrow' && 'arrowType' in own) {
+            const prevType = getArrowType(el);
+            const nextType = own.arrowType;
+            if (nextType === 'elbow' && prevType !== 'elbow' && el.points.length >= 2) {
+              const start = el.points[0];
+              const end = el.points[el.points.length - 1];
+              const tol = 16 / S.view.zoom;
+              const startSide = findShapeAnchorSide(S.elements, el.x + start[0], el.y + start[1], tol, el.id);
+              const endSide = findShapeAnchorSide(S.elements, el.x + end[0], el.y + end[1], tol, el.id);
+              own.points = routeElbowPoints(start, end, { startSide, endSide });
+            } else if (nextType === 'sharp' && el.points.length > 2) {
+              own.points = [[...el.points[0]], [...el.points[el.points.length - 1]]];
+            }
           }
           if (el.type === 'text' && ('fontSize' in own || 'fontFamily' in own)) return withMeasuredText(el, own);
           return { ...el, ...own };

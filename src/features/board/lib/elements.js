@@ -8,7 +8,7 @@
 // Line, arrow and freedraw elements use an origin (x, y) plus `points` that are
 // relative to that origin.
 
-import { FONTS } from "./constants.js";
+import { ELBOW_SNAP, ELBOW_STUB, FONTS } from "./constants.js";
 import { fitImageSize } from "./images.js";
 import { clamp, distToSegment, pointInPolygon } from "./geometry.js";
 
@@ -23,6 +23,21 @@ export const isShape = (el) =>
   el.type === "rectangle" || el.type === "diamond" || el.type === "ellipse";
 export const isFilled = (el) =>
   isShape(el) && el.backgroundColor !== "transparent";
+
+// Backward-compatible arrow type resolution:
+// legacy arrows without `arrowType` behave as "curved" when they have 3+ points, else "sharp".
+export function getArrowType(el) {
+  if (el?.type !== "arrow") return "sharp";
+  if (
+    el.arrowType === "sharp" ||
+    el.arrowType === "curved" ||
+    el.arrowType === "elbow"
+  ) {
+    return el.arrowType;
+  }
+  return el.points?.length >= 3 ? "curved" : "sharp";
+}
+export const isElbowArrow = (el) => getArrowType(el) === "elbow";
 
 export function createElement(type, x, y, style) {
   const el = {
@@ -47,6 +62,9 @@ export function createElement(type, x, y, style) {
   if (type === "line" || type === "arrow" || type === "freedraw") {
     el.points = [[0, 0]];
     el.backgroundColor = "transparent";
+  }
+  if (type === "arrow") {
+    el.arrowType = style.arrowType ?? "sharp";
   }
   if (type === "text") {
     el.text = "";
@@ -243,6 +261,314 @@ export function topElementAt(elements, px, py, tolerance) {
   return null;
 }
 
+// ---------------------------------------------------------------- orthogonal elbow routing
+
+const SIDE_NORMALS = {
+  top: [0, -1],
+  bottom: [0, 1],
+  left: [-1, 0],
+  right: [1, 0],
+};
+
+const isHorizontalSide = (side) => side === "left" || side === "right";
+
+export function isSegmentHorizontal(a, b) {
+  return Math.abs(a[1] - b[1]) <= Math.abs(a[0] - b[0]);
+}
+
+// Remove consecutive duplicate points and merge redundant collinear points
+// while keeping the start and end coordinates exact.
+export function normalizeOrthogonalPoints(points, eps = 0.5) {
+  if (!Array.isArray(points) || points.length <= 1) {
+    return points ? points.map(([x, y]) => [x, y]) : [];
+  }
+  const start = [points[0][0], points[0][1]];
+  const end = [points[points.length - 1][0], points[points.length - 1][1]];
+
+  const dedup = [start];
+  for (let i = 1; i < points.length; i++) {
+    const prev = dedup[dedup.length - 1];
+    const [x, y] = points[i];
+    if (Math.hypot(x - prev[0], y - prev[1]) > eps) {
+      dedup.push([x, y]);
+    }
+  }
+  if (dedup.length === 1) {
+    if (Math.hypot(end[0] - start[0], end[1] - start[1]) > eps) {
+      dedup.push(end);
+    }
+    return dedup;
+  }
+  dedup[dedup.length - 1] = end;
+
+  const out = [];
+  for (const pt of dedup) {
+    out.push([pt[0], pt[1]]);
+    while (out.length >= 3) {
+      const a = out[out.length - 3];
+      const b = out[out.length - 2];
+      const c = out[out.length - 1];
+      const sameX =
+        Math.abs(a[0] - b[0]) <= eps && Math.abs(b[0] - c[0]) <= eps;
+      const sameY =
+        Math.abs(a[1] - b[1]) <= eps && Math.abs(b[1] - c[1]) <= eps;
+      if (sameX || sameY) {
+        out.splice(out.length - 2, 1);
+      } else {
+        break;
+      }
+    }
+  }
+  // Ensure consecutive points stay strictly aligned on their shared axis.
+  for (let i = 1; i < out.length - 1; i++) {
+    const prev = out[i - 1];
+    if (isSegmentHorizontal(prev, out[i])) out[i][1] = prev[1];
+    else out[i][0] = prev[0];
+  }
+  return out;
+}
+
+// Nearest side ("top" | "bottom" | "left" | "right") of a shape to world point (wx, wy).
+export function getShapeAnchorSide(shape, wx, wy) {
+  const b = getBounds(shape);
+  const dLeft = Math.abs(wx - b.x);
+  const dRight = Math.abs(b.x + b.w - wx);
+  const dTop = Math.abs(wy - b.y);
+  const dBottom = Math.abs(b.y + b.h - wy);
+  const min = Math.min(dLeft, dRight, dTop, dBottom);
+  if (min === dTop) return "top";
+  if (min === dBottom) return "bottom";
+  if (min === dLeft) return "left";
+  return "right";
+}
+
+// Find the topmost shape whose bounds are within `tolerance` of (wx, wy) and return its anchor side.
+export function findShapeAnchorSide(
+  elements,
+  wx,
+  wy,
+  tolerance = 16,
+  excludeId = null,
+) {
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const el = elements[i];
+    if (el.id === excludeId || !isShape(el)) continue;
+    const b = getBounds(el);
+    if (
+      wx >= b.x - tolerance &&
+      wx <= b.x + b.w + tolerance &&
+      wy >= b.y - tolerance &&
+      wy <= b.y + b.h + tolerance
+    ) {
+      return getShapeAnchorSide(el, wx, wy);
+    }
+  }
+  return null;
+}
+
+function routeOneSided(start, end, startSide, stub) {
+  const [sx, sy] = start;
+  const [ex, ey] = end;
+  const [nx, ny] = SIDE_NORMALS[startSide];
+  const ps = [sx + nx * stub, sy + ny * stub];
+  if (isHorizontalSide(startSide)) {
+    const forward = (ex - sx) * nx >= stub;
+    if (forward) return [start, [ex, sy], end];
+    return [start, ps, [ps[0], ey], end];
+  }
+  const forward = (ey - sy) * ny >= stub;
+  if (forward) return [start, [sx, ey], end];
+  return [start, ps, [ex, ps[1]], end];
+}
+
+// Compute orthogonal 90-degree waypoints between relative `start` and `end`.
+export function routeElbowPoints(
+  start,
+  end,
+  { startSide = null, endSide = null, stub = ELBOW_STUB } = {},
+) {
+  const [sx, sy] = start;
+  const [ex, ey] = end;
+  const dx = ex - sx;
+  const dy = ey - sy;
+  if (Math.hypot(dx, dy) < 1) {
+    return [
+      [sx, sy],
+      [ex, ey],
+    ];
+  }
+
+  let raw;
+  if (startSide && endSide) {
+    const [nsx, nsy] = SIDE_NORMALS[startSide];
+    const [nex, ney] = SIDE_NORMALS[endSide];
+    const ps = [sx + nsx * stub, sy + nsy * stub];
+    const pe = [ex + nex * stub, ey + ney * stub];
+    const sH = isHorizontalSide(startSide);
+    const eH = isHorizontalSide(endSide);
+
+    if (sH && eH) {
+      if (startSide === endSide) {
+        const outX =
+          startSide === "right"
+            ? Math.max(ps[0], pe[0])
+            : Math.min(ps[0], pe[0]);
+        raw = [start, [outX, sy], [outX, ey], end];
+      } else {
+        const separated = (ex - sx) * nsx >= 0;
+        if (separated) {
+          const midX = (sx + ex) / 2;
+          raw = [start, [midX, sy], [midX, ey], end];
+        } else {
+          const midY = (ps[1] + pe[1]) / 2;
+          raw = [start, ps, [ps[0], midY], [pe[0], midY], pe, end];
+        }
+      }
+    } else if (!sH && !eH) {
+      if (startSide === endSide) {
+        const outY =
+          startSide === "bottom"
+            ? Math.max(ps[1], pe[1])
+            : Math.min(ps[1], pe[1]);
+        raw = [start, [sx, outY], [ex, outY], end];
+      } else {
+        const separated = (ey - sy) * nsy >= 0;
+        if (separated) {
+          const midY = (sy + ey) / 2;
+          raw = [start, [sx, midY], [ex, midY], end];
+        } else {
+          const midX = (ps[0] + pe[0]) / 2;
+          raw = [start, ps, [midX, ps[1]], [midX, pe[1]], pe, end];
+        }
+      }
+    } else if (sH) {
+      const sOk = (ex - sx) * nsx >= stub;
+      const eOk = (sy - ey) * ney >= stub;
+      if (sOk && eOk) {
+        raw = [start, [ex, sy], end];
+      } else if (!sOk && eOk) {
+        raw = [start, ps, [ps[0], ey], end];
+      } else if (sOk && !eOk) {
+        raw = [start, [ps[0], sy], [ps[0], pe[1]], pe, end];
+      } else {
+        raw = [start, ps, [ps[0], pe[1]], pe, end];
+      }
+    } else {
+      const sOk = (ey - sy) * nsy >= stub;
+      const eOk = (sx - ex) * nex >= stub;
+      if (sOk && eOk) {
+        raw = [start, [sx, ey], end];
+      } else if (!sOk && eOk) {
+        raw = [start, ps, [ex, ps[1]], end];
+      } else if (sOk && !eOk) {
+        raw = [start, [sx, ps[1]], [pe[0], ps[1]], pe, end];
+      } else {
+        raw = [start, ps, [pe[0], ps[1]], pe, end];
+      }
+    }
+  } else if (startSide) {
+    raw = routeOneSided(start, end, startSide, stub);
+  } else if (endSide) {
+    raw = routeOneSided(end, start, endSide, stub).reverse();
+  } else {
+    if (Math.abs(dx) <= 0.5 || Math.abs(dy) <= 0.5) {
+      raw = [start, end];
+    } else if (Math.abs(dx) >= Math.abs(dy)) {
+      const midX = (sx + ex) / 2;
+      raw = [start, [midX, sy], [midX, ey], end];
+    } else {
+      const midY = (sy + ey) / 2;
+      raw = [start, [sx, midY], [ex, midY], end];
+    }
+  }
+  return normalizeOrthogonalPoints(raw);
+}
+
+// Slide a horizontal elbow segment along Y or a vertical segment along X.
+// Returns { points, segIndex } without collapsing the active segment mid-drag,
+// while snapping to neighboring segment axes within `snapTol`.
+// Call normalizeOrthogonalPoints(points) on pointer up.
+export function moveElbowSegment(
+  points,
+  segIndex,
+  targetX,
+  targetY,
+  snapTol = ELBOW_SNAP,
+) {
+  let pts = points.map(([x, y]) => [x, y]);
+  let idx = segIndex;
+  if (pts.length < 2 || idx < 0 || idx >= pts.length - 1) {
+    return { points: pts, segIndex: idx };
+  }
+
+  const horizontal = isSegmentHorizontal(pts[idx], pts[idx + 1]);
+
+  if (pts.length === 2) {
+    // 2-point axis-aligned elbow arrow: expand into a 4-point bracket/U-shape.
+    const [sx, sy] = pts[0];
+    const [ex, ey] = pts[1];
+    if (horizontal) {
+      const y = Math.abs(targetY - sy) <= snapTol ? sy : targetY;
+      return {
+        points: [
+          [sx, sy],
+          [sx, y],
+          [ex, y],
+          [ex, ey],
+        ],
+        segIndex: 1,
+      };
+    }
+    const x = Math.abs(targetX - sx) <= snapTol ? sx : targetX;
+    return {
+      points: [
+        [sx, sy],
+        [x, sy],
+        [x, ey],
+        [ex, ey],
+      ],
+      segIndex: 1,
+    };
+  }
+
+  // Pin fixed endpoints when dragging the first or last segment by inserting a stub vertex.
+  if (idx === 0) {
+    pts.unshift([pts[0][0], pts[0][1]]);
+    idx = 1;
+  } else if (idx === pts.length - 2) {
+    const last = pts[pts.length - 1];
+    pts.push([last[0], last[1]]);
+  }
+
+  if (horizontal) {
+    let y = targetY;
+    if (idx - 2 >= 0 && Math.abs(y - pts[idx - 2][1]) <= snapTol) {
+      y = pts[idx - 2][1];
+    } else if (
+      idx + 2 < pts.length &&
+      Math.abs(y - pts[idx + 2][1]) <= snapTol
+    ) {
+      y = pts[idx + 2][1];
+    }
+    pts[idx][1] = y;
+    pts[idx + 1][1] = y;
+  } else {
+    let x = targetX;
+    if (idx - 2 >= 0 && Math.abs(x - pts[idx - 2][0]) <= snapTol) {
+      x = pts[idx - 2][0];
+    } else if (
+      idx + 2 < pts.length &&
+      Math.abs(x - pts[idx + 2][0]) <= snapTol
+    ) {
+      x = pts[idx + 2][0];
+    }
+    pts[idx][0] = x;
+    pts[idx + 1][0] = x;
+  }
+
+  return { points: pts, segIndex: idx };
+}
+
 // ---------------------------------------------------------------- handles
 
 export const HANDLE_NAMES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -281,9 +607,15 @@ export function hitHandle(b, px, py, zoom) {
 }
 
 // Index of the point handle under the pointer for a selected line/arrow, or -1.
+// For elbow arrows, only start and end points are draggable vertex handles.
 export function hitPoint(el, px, py, zoom) {
   const r = HANDLE_HIT / zoom;
-  for (let i = 0; i < el.points.length; i++) {
+  const elbow = isElbowArrow(el);
+  const indices =
+    elbow && el.points.length >= 2
+      ? [0, el.points.length - 1]
+      : el.points.map((_, i) => i);
+  for (const i of indices) {
     if (
       Math.hypot(
         px - (el.x + el.points[i][0]),
@@ -299,9 +631,14 @@ export function hitPoint(el, px, py, zoom) {
 export function hitMidpoint(el, px, py, zoom) {
   if (el.type !== "arrow" || el.points.length < 2) return -1;
   const r = HANDLE_HIT / zoom;
+  const elbow = isElbowArrow(el);
   for (let i = 0; i < el.points.length - 1; i++) {
-    const mx = el.x + (el.points[i][0] + el.points[i + 1][0]) / 2;
-    const my = el.y + (el.points[i][1] + el.points[i + 1][1]) / 2;
+    const a = el.points[i];
+    const b = el.points[i + 1];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (elbow && el.points.length > 2 && len * zoom < 12) continue;
+    const mx = el.x + (a[0] + b[0]) / 2;
+    const my = el.y + (a[1] + b[1]) / 2;
     if (Math.hypot(px - mx, py - my) <= r) return i;
   }
   return -1;

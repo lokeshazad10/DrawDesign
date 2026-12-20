@@ -53,7 +53,12 @@ export const DEFAULT_STYLE = {
   opacity: 100,
   fontSize: 26,
   fontFamily: "hand",
+  arrowType: "sharp",
 };
+
+export const ELBOW_STUB = 20;
+export const ELBOW_RADIUS = 6;
+export const ELBOW_SNAP = 9;
 
 export const GRID_SIZE = 20;
 export const MIN_ZOOM = 0.1;
