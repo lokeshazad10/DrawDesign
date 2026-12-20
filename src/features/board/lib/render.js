@@ -157,7 +157,11 @@ export function getDrawables(el) {
       if (el.points.length >= 2) {
         const abs = el.points.map(([px, py]) => [el.x + px, el.y + py]);
         const lineOpts = { ...opts, fill: undefined };
-        drawables = [generator.linearPath(abs, lineOpts)];
+        drawables = [
+          el.type === "arrow" && abs.length >= 3
+            ? generator.curve(abs, lineOpts)
+            : generator.linearPath(abs, lineOpts),
+        ];
         if (el.type === "arrow") {
           const headOpts = { ...lineOpts, strokeLineDash: undefined };
           for (const [[ax, ay], [bx, by]] of arrowHeadSegments(el)) {
@@ -288,6 +292,16 @@ function drawSelection(ctx, elements, selectedIds, zoom) {
   if (selected.length === 1 && isLinear(selected[0])) {
     const el = selected[0];
     for (const [qx, qy] of el.points) handle(el.x + qx, el.y + qy);
+    if (el.type === "arrow" && el.points.length >= 2) {
+      for (let i = 0; i < el.points.length - 1; i++) {
+        const mx = el.x + (el.points[i][0] + el.points[i + 1][0]) / 2;
+        const my = el.y + (el.points[i][1] + el.points[i + 1][1]) / 2;
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.5 * px, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
   } else {
     const b = getSelectionBounds(selected);
     ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);

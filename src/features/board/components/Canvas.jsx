@@ -4,11 +4,13 @@ import {
   createElement,
   getSelectionBounds,
   hitHandle,
+  hitMidpoint,
   hitPoint,
   hitTest,
   isDegenerate,
   isLinear,
   normalizeElement,
+  projectOntoSegment,
   scaleElement,
   topElementAt,
   getBounds,
@@ -16,6 +18,7 @@ import {
 } from "../lib/elements.js";
 import {
   clamp,
+  distToSegment,
   rectContains,
   rectFromPoints,
   snapAngle,
@@ -227,6 +230,11 @@ export default function Canvas({ board, onToast }) {
           ix.current = { mode: "point", id: selected[0].id, index };
           return;
         }
+        const segIndex = hitMidpoint(selected[0], w.x, w.y, zoom);
+        if (segIndex >= 0) {
+          ix.current = { mode: "midpoint", id: selected[0].id, segIndex };
+          return;
+        }
       } else if (selected.length) {
         const b0 = getSelectionBounds(selected);
         const handle = hitHandle(b0, w.x, w.y, zoom);
@@ -363,7 +371,10 @@ export default function Canvas({ board, onToast }) {
       const selected = S.elements.filter((el) => selIds.has(el.id));
       let handled = false;
       if (selected.length === 1 && isLinear(selected[0])) {
-        if (hitPoint(selected[0], w.x, w.y, zoom) >= 0) {
+        if (
+          hitPoint(selected[0], w.x, w.y, zoom) >= 0 ||
+          hitMidpoint(selected[0], w.x, w.y, zoom) >= 0
+        ) {
           c = "pointer";
           handled = true;
         }
@@ -467,6 +478,24 @@ export default function Canvas({ board, onToast }) {
         break;
       }
 
+      case "midpoint": {
+        ensureCheckpoint(cur);
+        const el = S.elements.find((x) => x.id === cur.id);
+        if (!el) break;
+        const insertAt = cur.segIndex + 1;
+        const points = [
+          ...el.points.slice(0, insertAt),
+          [w.x - el.x, w.y - el.y],
+          ...el.points.slice(insertAt),
+        ];
+        board.replace(
+          S.elements.map((x) => (x.id === el.id ? { ...x, points } : x)),
+        );
+        cur.mode = "point";
+        cur.index = insertAt;
+        break;
+      }
+
       case "point": {
         ensureCheckpoint(cur);
         const el = S.elements.find((x) => x.id === cur.id);
@@ -478,6 +507,26 @@ export default function Canvas({ board, onToast }) {
           const [dx, dy] = snapAngle(px - other[0], py - other[1]);
           px = other[0] + dx;
           py = other[1] + dy;
+        } else if (
+          el.type === "arrow" &&
+          cur.index > 0 &&
+          cur.index < el.points.length - 1
+        ) {
+          const prev = el.points[cur.index - 1];
+          const next = el.points[cur.index + 1];
+          if (
+            distToSegment(px, py, prev[0], prev[1], next[0], next[1]) <=
+            7 / S.view.zoom
+          ) {
+            [px, py] = projectOntoSegment(
+              px,
+              py,
+              prev[0],
+              prev[1],
+              next[0],
+              next[1],
+            );
+          }
         }
         const points = el.points.map((p, i) =>
           i === cur.index ? [px, py] : p,
@@ -606,6 +655,30 @@ export default function Canvas({ board, onToast }) {
         board.replace(
           S.elements.map((el) => (ids.has(el.id) ? normalizeElement(el) : el)),
         );
+        break;
+      }
+
+      case "point": {
+        const el = S.elements.find((x) => x.id === cur.id);
+        if (
+          el &&
+          el.type === "arrow" &&
+          cur.index > 0 &&
+          cur.index < el.points.length - 1
+        ) {
+          const pt = el.points[cur.index];
+          const prev = el.points[cur.index - 1];
+          const next = el.points[cur.index + 1];
+          if (
+            distToSegment(pt[0], pt[1], prev[0], prev[1], next[0], next[1]) <=
+            7 / S.view.zoom
+          ) {
+            const points = el.points.filter((_, i) => i !== cur.index);
+            board.replace(
+              S.elements.map((x) => (x.id === el.id ? { ...x, points } : x)),
+            );
+          }
+        }
         break;
       }
 

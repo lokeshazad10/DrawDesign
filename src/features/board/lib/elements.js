@@ -295,6 +295,28 @@ export function hitPoint(el, px, py, zoom) {
   return -1;
 }
 
+// Segment index of the virtual midpoint handle under the pointer for a selected arrow, or -1.
+export function hitMidpoint(el, px, py, zoom) {
+  if (el.type !== "arrow" || el.points.length < 2) return -1;
+  const r = HANDLE_HIT / zoom;
+  for (let i = 0; i < el.points.length - 1; i++) {
+    const mx = el.x + (el.points[i][0] + el.points[i + 1][0]) / 2;
+    const my = el.y + (el.points[i][1] + el.points[i + 1][1]) / 2;
+    if (Math.hypot(px - mx, py - my) <= r) return i;
+  }
+  return -1;
+}
+
+// Project point (px, py) onto segment (x1, y1)-(x2, y2).
+export function projectOntoSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (!lenSq) return [x1, y1];
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return [x1 + t * dx, y1 + t * dy];
+}
+
 // ---------------------------------------------------------------- transforms
 
 // Scale an element about the anchor (ax, ay) by (sx, sy). Negative factors flip.
