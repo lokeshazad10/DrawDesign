@@ -5,13 +5,21 @@ import {
   cloneElements,
   createElement,
   createImageElement,
+  findShapeAnchorSide,
+  getArrowType,
   getBounds,
   getSelectionBounds,
+  getShapeAnchorSide,
   hitHandle,
+  hitMidpoint,
+  hitPoint,
   hitTest,
   isDegenerate,
+  moveElbowSegment,
   normalizeElement,
+  normalizeOrthogonalPoints,
   reorder,
+  routeElbowPoints,
   scaleElement,
   topElementAt,
 } from "../src/features/board/lib/elements.js";
@@ -177,4 +185,167 @@ test("cloneElements gives new ids and deep-copies points", () => {
   assert.equal(c.x, 21);
   c.points[1][0] = 999;
   assert.equal(l.points[1][0], 10);
+});
+
+const isOrthogonal = (pts) => {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = Math.abs(pts[i + 1][0] - pts[i][0]);
+    const dy = Math.abs(pts[i + 1][1] - pts[i][1]);
+    if (dx > 1e-6 && dy > 1e-6) return false;
+  }
+  return true;
+};
+
+test("getArrowType keeps legacy arrow compatibility", () => {
+  const legacyStraight = {
+    ...createElement("arrow", 0, 0, DEFAULT_STYLE),
+    points: [
+      [0, 0],
+      [80, 20],
+    ],
+  };
+  delete legacyStraight.arrowType;
+  assert.equal(getArrowType(legacyStraight), "sharp");
+
+  const legacyCurved = {
+    ...legacyStraight,
+    points: [
+      [0, 0],
+      [40, -30],
+      [80, 20],
+    ],
+  };
+  assert.equal(getArrowType(legacyCurved), "curved");
+
+  const explicitElbow = { ...legacyCurved, arrowType: "elbow" };
+  assert.equal(getArrowType(explicitElbow), "elbow");
+  assert.equal(getArrowType({ ...legacyCurved, arrowType: "sharp" }), "sharp");
+});
+
+test("normalizeOrthogonalPoints removes duplicates and collinear waypoints", () => {
+  const cleaned = normalizeOrthogonalPoints([
+    [0, 0],
+    [0, 0.1],
+    [40, 0],
+    [100, 0],
+    [100, 50],
+    [100, 50],
+    [100, 120],
+  ]);
+  assert.deepEqual(cleaned, [
+    [0, 0],
+    [100, 0],
+    [100, 120],
+  ]);
+  assert.ok(isOrthogonal(cleaned));
+});
+
+test("routeElbowPoints produces orthogonal Z-shape, L-shape and shape stubs", () => {
+  // Horizontal-dominant free routing -> Z-shape via mid X
+  const zH = routeElbowPoints([0, 0], [100, 60]);
+  assert.deepEqual(zH, [
+    [0, 0],
+    [50, 0],
+    [50, 60],
+    [100, 60],
+  ]);
+  assert.ok(isOrthogonal(zH));
+
+  // Vertical-dominant free routing -> Z-shape via mid Y
+  const zV = routeElbowPoints([0, 0], [40, 100]);
+  assert.deepEqual(zV, [
+    [0, 0],
+    [0, 50],
+    [40, 50],
+    [40, 100],
+  ]);
+  assert.ok(isOrthogonal(zV));
+
+  // Same-side bound shapes exit and enter with perpendicular stub padding
+  const stubbed = routeElbowPoints([0, 0], [0, 100], {
+    startSide: "right",
+    endSide: "right",
+    stub: 20,
+  });
+  assert.deepEqual(stubbed, [
+    [0, 0],
+    [20, 0],
+    [20, 100],
+    [0, 100],
+  ]);
+  assert.ok(isOrthogonal(stubbed));
+
+  // Backward facing bound shape exits with stub before turning
+  const backward = routeElbowPoints([0, 0], [-80, 60], {
+    startSide: "right",
+    stub: 20,
+  });
+  assert.equal(backward[1][0], 20);
+  assert.equal(backward[1][1], 0);
+  assert.ok(isOrthogonal(backward));
+
+  // Shape anchor side detection
+  const rect = make("rectangle", 100, 100, 100, 60);
+  assert.equal(getShapeAnchorSide(rect, 200, 130), "right");
+  assert.equal(getShapeAnchorSide(rect, 150, 100), "top");
+  assert.equal(findShapeAnchorSide([rect], 95, 130, 16), "left");
+  assert.equal(findShapeAnchorSide([rect], 0, 0, 16), null);
+});
+
+test("moveElbowSegment locks axis, snaps neighbors, and keeps handles scoped", () => {
+  const start = [
+    [0, 0],
+    [50, 0],
+    [50, 100],
+    [100, 100],
+  ];
+  // Middle segment (index 1) is vertical: only X changes
+  const moved = moveElbowSegment(start, 1, 72, 999, 9);
+  assert.deepEqual(moved.points, [
+    [0, 0],
+    [72, 0],
+    [72, 100],
+    [100, 100],
+  ]);
+  assert.ok(isOrthogonal(moved.points));
+
+  // Snap to end X when within threshold (9px)
+  const snapped = moveElbowSegment(start, 1, 94, 50, 9);
+  assert.deepEqual(snapped.points[1], [100, 0]);
+  assert.deepEqual(snapped.points[2], [100, 100]);
+  const cleaned = normalizeOrthogonalPoints(snapped.points);
+  assert.deepEqual(cleaned, [
+    [0, 0],
+    [100, 0],
+    [100, 100],
+  ]);
+
+  // 2-point horizontal elbow expands into a 4-point bracket when dragged vertically
+  const expanded = moveElbowSegment(
+    [
+      [0, 0],
+      [100, 0],
+    ],
+    0,
+    50,
+    40,
+    9,
+  );
+  assert.equal(expanded.segIndex, 1);
+  assert.deepEqual(expanded.points, [
+    [0, 0],
+    [0, 40],
+    [100, 40],
+    [100, 0],
+  ]);
+
+  // Elbow arrow only exposes start/end vertex handles
+  const el = {
+    ...createElement("arrow", 0, 0, { ...DEFAULT_STYLE, arrowType: "elbow" }),
+    points: start,
+  };
+  assert.equal(hitPoint(el, 50, 0, 1), -1);
+  assert.equal(hitPoint(el, 0, 0, 1), 0);
+  assert.equal(hitPoint(el, 100, 100, 1), 3);
+  assert.equal(hitMidpoint(el, 50, 50, 1), 1);
 });

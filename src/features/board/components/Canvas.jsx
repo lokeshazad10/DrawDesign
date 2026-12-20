@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { MAX_ZOOM, MIN_ZOOM } from "../lib/constants.js";
+import { ELBOW_SNAP, MAX_ZOOM, MIN_ZOOM } from "../lib/constants.js";
 import {
   createElement,
+  findShapeAnchorSide,
   getSelectionBounds,
   hitHandle,
   hitMidpoint,
   hitPoint,
   hitTest,
   isDegenerate,
+  isElbowArrow,
   isLinear,
+  isSegmentHorizontal,
+  moveElbowSegment,
   normalizeElement,
+  normalizeOrthogonalPoints,
   projectOntoSegment,
+  routeElbowPoints,
   scaleElement,
   topElementAt,
   getBounds,
@@ -232,7 +238,11 @@ export default function Canvas({ board, onToast }) {
         }
         const segIndex = hitMidpoint(selected[0], w.x, w.y, zoom);
         if (segIndex >= 0) {
-          ix.current = { mode: "midpoint", id: selected[0].id, segIndex };
+          ix.current = {
+            mode: isElbowArrow(selected[0]) ? "elbowSegment" : "midpoint",
+            id: selected[0].id,
+            segIndex,
+          };
           return;
         }
       } else if (selected.length) {
@@ -371,12 +381,20 @@ export default function Canvas({ board, onToast }) {
       const selected = S.elements.filter((el) => selIds.has(el.id));
       let handled = false;
       if (selected.length === 1 && isLinear(selected[0])) {
-        if (
-          hitPoint(selected[0], w.x, w.y, zoom) >= 0 ||
-          hitMidpoint(selected[0], w.x, w.y, zoom) >= 0
-        ) {
+        const el = selected[0];
+        if (hitPoint(el, w.x, w.y, zoom) >= 0) {
           c = "pointer";
           handled = true;
+        } else {
+          const segIndex = hitMidpoint(el, w.x, w.y, zoom);
+          if (segIndex >= 0) {
+            c = isElbowArrow(el)
+              ? isSegmentHorizontal(el.points[segIndex], el.points[segIndex + 1])
+                ? "ns-resize"
+                : "ew-resize"
+              : "pointer";
+            handled = true;
+          }
         }
       } else if (selected.length) {
         const handle = hitHandle(getSelectionBounds(selected), w.x, w.y, zoom);
@@ -496,12 +514,66 @@ export default function Canvas({ board, onToast }) {
         break;
       }
 
+      case "elbowSegment": {
+        ensureCheckpoint(cur);
+        const el = S.elements.find((x) => x.id === cur.id);
+        if (!el) break;
+        const res = moveElbowSegment(
+          el.points,
+          cur.segIndex,
+          w.x - el.x,
+          w.y - el.y,
+          ELBOW_SNAP / S.view.zoom,
+        );
+        cur.segIndex = res.segIndex;
+        board.replace(
+          S.elements.map((x) =>
+            x.id === el.id ? { ...x, points: res.points } : x,
+          ),
+        );
+        break;
+      }
+
       case "point": {
         ensureCheckpoint(cur);
         const el = S.elements.find((x) => x.id === cur.id);
         if (!el) break;
         let px = w.x - el.x;
         let py = w.y - el.y;
+        if (isElbowArrow(el)) {
+          const lastIdx = el.points.length - 1;
+          const other =
+            cur.index === 0 ? el.points[lastIdx] : el.points[0];
+          if (e.shiftKey) {
+            if (Math.abs(px - other[0]) > Math.abs(py - other[1]))
+              py = other[1];
+            else px = other[0];
+          }
+          const start = cur.index === 0 ? [px, py] : el.points[0];
+          const end = cur.index === 0 ? el.points[lastIdx] : [px, py];
+          const tol = 16 / S.view.zoom;
+          const startSide = findShapeAnchorSide(
+            S.elements,
+            el.x + start[0],
+            el.y + start[1],
+            tol,
+            el.id,
+          );
+          const endSide = findShapeAnchorSide(
+            S.elements,
+            el.x + end[0],
+            el.y + end[1],
+            tol,
+            el.id,
+          );
+          const points = routeElbowPoints(start, end, { startSide, endSide });
+          board.replace(
+            S.elements.map((x) => (x.id === cur.id ? { ...x, points } : x)),
+          );
+          // Re-routing may change the number of points; keep end index pinned to the last point.
+          if (cur.index !== 0) cur.index = points.length - 1;
+          break;
+        }
         if (e.shiftKey && el.points.length === 2) {
           const other = el.points[1 - cur.index];
           const [dx, dy] = snapAngle(px - other[0], py - other[1]);
@@ -562,18 +634,41 @@ export default function Canvas({ board, onToast }) {
         let dy = w.y - cur.start.y;
         const linear = cur.el.type === "line" || cur.el.type === "arrow";
         if (linear) {
-          if (e.shiftKey) [dx, dy] = snapAngle(dx, dy);
+          let points;
+          if (isElbowArrow(cur.el)) {
+            if (e.shiftKey) {
+              if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+              else dx = 0;
+            }
+            const tol = 16 / S.view.zoom;
+            const startSide = findShapeAnchorSide(
+              S.elements,
+              cur.start.x,
+              cur.start.y,
+              tol,
+              cur.el.id,
+            );
+            const endSide = findShapeAnchorSide(
+              S.elements,
+              cur.start.x + dx,
+              cur.start.y + dy,
+              tol,
+              cur.el.id,
+            );
+            points = routeElbowPoints([0, 0], [dx, dy], {
+              startSide,
+              endSide,
+            });
+          } else {
+            if (e.shiftKey) [dx, dy] = snapAngle(dx, dy);
+            points = [
+              [0, 0],
+              [dx, dy],
+            ];
+          }
           board.replace(
             S.elements.map((x) =>
-              x.id === cur.el.id
-                ? {
-                    ...x,
-                    points: [
-                      [0, 0],
-                      [dx, dy],
-                    ],
-                  }
-                : x,
+              x.id === cur.el.id ? { ...x, points } : x,
             ),
           );
         } else {
@@ -658,11 +753,23 @@ export default function Canvas({ board, onToast }) {
         break;
       }
 
+      case "elbowSegment": {
+        const el = S.elements.find((x) => x.id === cur.id);
+        if (el) {
+          const points = normalizeOrthogonalPoints(el.points);
+          board.replace(
+            S.elements.map((x) => (x.id === el.id ? { ...x, points } : x)),
+          );
+        }
+        break;
+      }
+
       case "point": {
         const el = S.elements.find((x) => x.id === cur.id);
         if (
           el &&
           el.type === "arrow" &&
+          !isElbowArrow(el) &&
           cur.index > 0 &&
           cur.index < el.points.length - 1
         ) {

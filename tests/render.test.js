@@ -10,6 +10,8 @@ import {
   createImageElement,
 } from "../src/features/board/lib/elements.js";
 import {
+  arrowHeadSegments,
+  elbowPath,
   exportToCanvas,
   exportToSvg,
   renderScene,
@@ -201,4 +203,70 @@ test("exportToSvg produces valid, self-contained SVG", async () => {
   assert.match(text, /Hello, DrawDesign/);
   assert.equal(await exportToSvg([], {}, dom.window.document), null);
   if (OUT) fs.writeFileSync(path.join(OUT, "export.svg"), text);
+});
+
+test("elbow arrows render rounded SVG corners, export cleanly, and align arrowheads", async () => {
+  const pathStr = elbowPath(
+    [
+      [0, 0],
+      [60, 0],
+      [60, 80],
+    ],
+    6,
+  );
+  assert.match(pathStr, /^M0 0 L54 0 Q60 0 60 6 L60 80$/);
+
+  const elbowArrow = linear(
+    "arrow",
+    10,
+    20,
+    [
+      [0, 0],
+      [60, 0],
+      [60, 80],
+      [60, 80.1], // tiny trailing duplicate should be ignored by arrowhead angle
+    ],
+    { arrowType: "elbow", roughness: 0, strokeColor: "#1971c2", seed: 42 },
+  );
+  const head = arrowHeadSegments(elbowArrow);
+  assert.equal(head.length, 2);
+  // Final leg points straight down (+Y), so both arrowhead wings must have y < tip y
+  // and be symmetric around the tip X.
+  const [[tipX, tipY], [wx1, wy1]] = head[0];
+  const [, [wx2, wy2]] = head[1];
+  assert.ok(wy1 < tipY && wy2 < tipY);
+  assert.ok(Math.abs(wx1 + wx2 - 2 * tipX) < 1e-6);
+
+  const canvas = exportToCanvas(
+    [elbowArrow],
+    { scale: 1, background: true },
+    createCanvas,
+  );
+  assert.ok(canvas.width > 60 && canvas.height > 80);
+
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  globalThis.XMLSerializer = dom.window.XMLSerializer;
+  const svg = await exportToSvg(
+    [elbowArrow],
+    { background: true },
+    dom.window.document,
+  );
+  const text = svgToString(svg);
+  assert.match(text, /<path/);
+  assert.ok((text.match(/<path/g) ?? []).length >= 3);
+
+  // Selection rendering for a selected elbow arrow should not throw.
+  const sceneCanvas = createCanvas(300, 200);
+  renderScene(sceneCanvas, {
+    elements: [elbowArrow],
+    view: { x: 20, y: 20, zoom: 1 },
+    selectedIds: [elbowArrow.id],
+    grid: false,
+    editingId: null,
+    marquee: null,
+    erasingIds: null,
+    width: 300,
+    height: 200,
+    dpr: 1,
+  });
 });

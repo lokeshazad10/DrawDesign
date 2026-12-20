@@ -5,16 +5,25 @@
 // and an unchanged one is free.
 
 import rough from "roughjs";
-import { ACCENT, FONTS, GRID_SIZE, PAPER } from "./constants.js";
+import {
+  ACCENT,
+  ELBOW_RADIUS,
+  FONTS,
+  GRID_SIZE,
+  PAPER,
+} from "./constants.js";
 import { getImage, withImageSources } from "./images.js";
 import {
   HANDLE_PAD,
   LINE_HEIGHT,
   diamondPoints,
+  getArrowType,
   getBounds,
   getHandles,
   getSelectionBounds,
+  isElbowArrow,
   isLinear,
+  isSegmentHorizontal,
 } from "./elements.js";
 
 const generator = rough.generator();
@@ -44,18 +53,28 @@ function roughOptions(el) {
   return opts;
 }
 
-function arrowHeadSegments(el) {
+export function arrowHeadSegments(el) {
   const pts = el.points;
-  const [x1, y1] = [
-    el.x + pts[pts.length - 2][0],
-    el.y + pts[pts.length - 2][1],
-  ];
-  const [x2, y2] = [
-    el.x + pts[pts.length - 1][0],
-    el.y + pts[pts.length - 1][1],
-  ];
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  if (length < 1) return [];
+  if (!pts || pts.length < 2) return [];
+  const last = pts[pts.length - 1];
+  const x2 = el.x + last[0];
+  const y2 = el.y + last[1];
+  // Walk backward to skip any zero-length / tiny trailing segment so the
+  // arrowhead angle strictly follows the final visible segment.
+  let prev = null;
+  let length = 0;
+  for (let i = pts.length - 2; i >= 0; i--) {
+    const candidate = pts[i];
+    const len = Math.hypot(last[0] - candidate[0], last[1] - candidate[1]);
+    if (len >= 0.5) {
+      prev = candidate;
+      length = len;
+      break;
+    }
+  }
+  if (!prev) return [];
+  const x1 = el.x + prev[0];
+  const y1 = el.y + prev[1];
   const angle = Math.atan2(y2 - y1, x2 - x1);
   const head = Math.min(Math.max(14, el.strokeWidth * 5), length * 0.6);
   const spread = (28 * Math.PI) / 180;
@@ -63,6 +82,48 @@ function arrowHeadSegments(el) {
     [x2, y2],
     [x2 + Math.cos(a) * head, y2 + Math.sin(a) * head],
   ]);
+}
+
+// SVG path for an orthogonal elbow polyline with slight quadratic rounded bends.
+// Each bend radius is clamped to half of the shorter adjacent segment.
+export function elbowPath(points, radius = ELBOW_RADIUS) {
+  const n = points.length;
+  const f = (v) => Math.round(v * 100) / 100;
+  if (n === 0) return "";
+  if (n === 1) return `M${f(points[0][0])} ${f(points[0][1])}`;
+  let d = `M${f(points[0][0])} ${f(points[0][1])}`;
+  if (n === 2 || radius <= 0) {
+    for (let i = 1; i < n; i++) {
+      d += ` L${f(points[i][0])} ${f(points[i][1])}`;
+    }
+    return d;
+  }
+  for (let i = 1; i < n - 1; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = points[i + 1];
+    const l1 = Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+    const l2 = Math.hypot(next[0] - curr[0], next[1] - curr[1]);
+    if (l1 < 1e-3 || l2 < 1e-3) {
+      d += ` L${f(curr[0])} ${f(curr[1])}`;
+      continue;
+    }
+    const u1 = [(prev[0] - curr[0]) / l1, (prev[1] - curr[1]) / l1];
+    const u2 = [(next[0] - curr[0]) / l2, (next[1] - curr[1]) / l2];
+    const cross = u1[0] * u2[1] - u1[1] * u2[0];
+    if (Math.abs(cross) < 1e-3) {
+      d += ` L${f(curr[0])} ${f(curr[1])}`;
+      continue;
+    }
+    const r = Math.min(radius, l1 / 2, l2 / 2);
+    const sx = curr[0] + u1[0] * r;
+    const sy = curr[1] + u1[1] * r;
+    const ex = curr[0] + u2[0] * r;
+    const ey = curr[1] + u2[1] * r;
+    d += ` L${f(sx)} ${f(sy)} Q${f(curr[0])} ${f(curr[1])} ${f(ex)} ${f(ey)}`;
+  }
+  const last = points[n - 1];
+  return `${d} L${f(last[0])} ${f(last[1])}`;
 }
 
 // SVG path for a rectangle with uniform rounded corners.
@@ -157,10 +218,13 @@ export function getDrawables(el) {
       if (el.points.length >= 2) {
         const abs = el.points.map(([px, py]) => [el.x + px, el.y + py]);
         const lineOpts = { ...opts, fill: undefined };
+        const arrowType = el.type === "arrow" ? getArrowType(el) : "sharp";
         drawables = [
-          el.type === "arrow" && abs.length >= 3
-            ? generator.curve(abs, lineOpts)
-            : generator.linearPath(abs, lineOpts),
+          arrowType === "elbow"
+            ? generator.path(elbowPath(abs, ELBOW_RADIUS), lineOpts)
+            : arrowType === "curved" && abs.length >= 3
+              ? generator.curve(abs, lineOpts)
+              : generator.linearPath(abs, lineOpts),
         ];
         if (el.type === "arrow") {
           const headOpts = { ...lineOpts, strokeLineDash: undefined };
@@ -291,15 +355,36 @@ function drawSelection(ctx, elements, selectedIds, zoom) {
 
   if (selected.length === 1 && isLinear(selected[0])) {
     const el = selected[0];
-    for (const [qx, qy] of el.points) handle(el.x + qx, el.y + qy);
-    if (el.type === "arrow" && el.points.length >= 2) {
+    if (isElbowArrow(el) && el.points.length >= 2) {
+      handle(el.x + el.points[0][0], el.y + el.points[0][1]);
+      const last = el.points[el.points.length - 1];
+      handle(el.x + last[0], el.y + last[1]);
       for (let i = 0; i < el.points.length - 1; i++) {
-        const mx = el.x + (el.points[i][0] + el.points[i + 1][0]) / 2;
-        const my = el.y + (el.points[i][1] + el.points[i + 1][1]) / 2;
+        const a = el.points[i];
+        const b = el.points[i + 1];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (el.points.length > 2 && len * zoom < 12) continue;
+        const mx = el.x + (a[0] + b[0]) / 2;
+        const my = el.y + (a[1] + b[1]) / 2;
+        const horizontal = isSegmentHorizontal(a, b);
+        const rw = (horizontal ? 10 : 5) * px;
+        const rh = (horizontal ? 5 : 10) * px;
         ctx.beginPath();
-        ctx.arc(mx, my, 3.5 * px, 0, Math.PI * 2);
+        ctx.roundRect(mx - rw / 2, my - rh / 2, rw, rh, 2.5 * px);
         ctx.fill();
         ctx.stroke();
+      }
+    } else {
+      for (const [qx, qy] of el.points) handle(el.x + qx, el.y + qy);
+      if (el.type === "arrow" && el.points.length >= 2) {
+        for (let i = 0; i < el.points.length - 1; i++) {
+          const mx = el.x + (el.points[i][0] + el.points[i + 1][0]) / 2;
+          const my = el.y + (el.points[i][1] + el.points[i + 1][1]) / 2;
+          ctx.beginPath();
+          ctx.arc(mx, my, 3.5 * px, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     }
   } else {
