@@ -736,11 +736,62 @@ export function reorder(elements, ids, direction) {
 }
 
 export function cloneElements(elements, dx = 0, dy = 0) {
-  return elements.map((el) => ({
-    ...el,
-    id: uid(),
-    x: el.x + dx,
-    y: el.y + dy,
-    points: el.points ? el.points.map((p) => [...p]) : undefined,
-  }));
+  const groupRemap = new Map();
+  return elements.map((el) => {
+    let groupId = el.groupId ?? null;
+    if (groupId) {
+      if (!groupRemap.has(groupId)) groupRemap.set(groupId, uid());
+      groupId = groupRemap.get(groupId);
+    }
+    return {
+      ...el,
+      id: uid(),
+      x: el.x + dx,
+      y: el.y + dy,
+      points: el.points ? el.points.map((p) => [...p]) : undefined,
+      groupId: groupId ?? undefined,
+    };
+  });
+}
+
+export function expandIdsToGroups(elements, ids) {
+  const wanted = new Set(ids);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const el of elements) {
+      if (!el.groupId) continue;
+      const inGroup = wanted.has(el.id);
+      const groupSelected = elements.some((e) => e.groupId === el.groupId && wanted.has(e.id));
+      if (inGroup || groupSelected) {
+        for (const member of elements) {
+          if (member.groupId === el.groupId && !wanted.has(member.id)) {
+            wanted.add(member.id);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  return elements.filter((el) => wanted.has(el.id)).map((el) => el.id);
+}
+
+export function groupElements(elements, ids) {
+  if (ids.length < 2) return elements;
+  const sel = new Set(ids);
+  const groupId = uid();
+  return elements.map((el) => (sel.has(el.id) ? { ...el, groupId } : el));
+}
+
+export function ungroupElements(elements, ids) {
+  const sel = new Set(ids);
+  return elements.map((el) => (sel.has(el.id) && el.groupId ? { ...el, groupId: undefined } : el));
+}
+
+export function selectedGroupId(elements, ids) {
+  if (ids.length < 2) return null;
+  const sel = elements.filter((el) => ids.includes(el.id));
+  const gid = sel[0]?.groupId;
+  if (!gid) return null;
+  return sel.every((el) => el.groupId === gid) ? gid : null;
 }

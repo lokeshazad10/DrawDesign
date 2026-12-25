@@ -3,15 +3,17 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Group,
   SendToBack,
   Trash2,
+  Ungroup,
 } from "lucide-react";
 import {
   BACKGROUND_COLORS,
   FONT_SIZES,
   STROKE_COLORS,
 } from "../lib/constants.js";
-import { getArrowType } from "../lib/elements.js";
+import { getArrowType, selectedGroupId } from "../lib/elements.js";
 
 function Segmented({ label, options, value, onChange, className = "" }) {
   return (
@@ -85,6 +87,8 @@ const bar = (h, dash) => (
 export default function PropertiesPanel({ board }) {
   const { tool, selectedIds, elements, style } = board.s;
   const selected = elements.filter((el) => selectedIds.includes(el.id));
+  const canGroup = selectedIds.length > 1 && !selectedGroupId(elements, selectedIds);
+  const canUngroup = selected.some((el) => el.groupId);
   const drawingTool = [
     "rectangle",
     "diamond",
@@ -394,6 +398,26 @@ export default function PropertiesPanel({ board }) {
               Actions
             </h2>
             <div className="flex gap-1">
+              <button
+                type="button"
+                className="grid h-8 w-8 place-items-center rounded-lg border border-(--border) bg-transparent p-0 hover:bg-(--surface-2) disabled:cursor-default disabled:opacity-40"
+                title="Group (Ctrl+G)"
+                aria-label="Group"
+                disabled={!canGroup}
+                onClick={board.groupSelected}
+              >
+                <Group size={16} />
+              </button>
+              <button
+                type="button"
+                className="grid h-8 w-8 place-items-center rounded-lg border border-(--border) bg-transparent p-0 hover:bg-(--surface-2) disabled:cursor-default disabled:opacity-40"
+                title="Ungroup (Ctrl+Shift+G)"
+                aria-label="Ungroup"
+                disabled={!canUngroup}
+                onClick={board.ungroupSelected}
+              >
+                <Ungroup size={16} />
+              </button>
               <button
                 type="button"
                 className="grid h-8 w-8 place-items-center rounded-lg border border-(--border) bg-transparent p-0 hover:bg-(--surface-2)"

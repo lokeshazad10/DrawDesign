@@ -11,11 +11,14 @@ import {
   cloneElements,
   createElement,
   createImageElement,
+  expandIdsToGroups,
   findShapeAnchorSide,
   getArrowType,
   getSelectionBounds,
+  groupElements,
   reorder,
   routeElbowPoints,
+  ungroupElements,
   withMeasuredText,
 } from '../lib/elements.js';
 import { clamp } from '../lib/geometry.js';
@@ -196,8 +199,8 @@ export function useBoard({ onError } = {}) {
     };
 
     // ------------------------------------------------ tool / selection
-    const select = (list) => {
-      S.selectedIds = list;
+    const select = (list, { expandGroups = false } = {}) => {
+      S.selectedIds = expandGroups ? expandIdsToGroups(S.elements, list) : list;
       emit();
     };
     const setTool = (tool) => {
@@ -218,6 +221,22 @@ export function useBoard({ onError } = {}) {
       emit();
     };
     const selectAll = () => select(S.elements.map((e) => e.id));
+
+    const groupSelected = () => {
+      const expanded = expandIdsToGroups(S.elements, S.selectedIds);
+      if (expanded.length < 2) return;
+      S.elements = groupElements(S.elements, expanded);
+      S.selectedIds = expanded;
+      commit(S.elements);
+    };
+
+    const ungroupSelected = () => {
+      const expanded = expandIdsToGroups(S.elements, S.selectedIds);
+      if (!expanded.some((id) => S.elements.find((e) => e.id === id)?.groupId)) return;
+      S.elements = ungroupElements(S.elements, expanded);
+      S.selectedIds = expanded;
+      commit(S.elements);
+    };
 
     // ------------------------------------------------ editing actions
     const deleteSelected = () => {
@@ -412,6 +431,7 @@ export function useBoard({ onError } = {}) {
       setView, setViewport, zoomAt, zoomTo, fitToContent,
       select, setTool, toggleLock, toggleGrid, toggleTheme, selectAll,
       deleteSelected, duplicate, copy, cut, paste, addImage, nudge, reorderSelected, applyStyle,
+      groupSelected, ungroupSelected,
       startText, editText, finishEditing,
       clearScene, loadScene, remeasureText,
       emit,

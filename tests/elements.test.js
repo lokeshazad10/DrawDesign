@@ -5,11 +5,13 @@ import {
   cloneElements,
   createElement,
   createImageElement,
+  expandIdsToGroups,
   findShapeAnchorSide,
   getArrowType,
   getBounds,
   getSelectionBounds,
   getShapeAnchorSide,
+  groupElements,
   hitHandle,
   hitMidpoint,
   hitPoint,
@@ -21,7 +23,9 @@ import {
   reorder,
   routeElbowPoints,
   scaleElement,
+  selectedGroupId,
   topElementAt,
+  ungroupElements,
 } from "../src/features/board/lib/elements.js";
 import {
   distToSegment,
@@ -185,6 +189,28 @@ test("cloneElements gives new ids and deep-copies points", () => {
   assert.equal(c.x, 21);
   c.points[1][0] = 999;
   assert.equal(l.points[1][0], 10);
+});
+
+test("grouping expands selection and clones with a fresh group id", () => {
+  const a = { ...make("rectangle", 0, 0, 10, 10), id: "a" };
+  const b = { ...make("rectangle", 20, 0, 10, 10), id: "b", groupId: "g1" };
+  const c = { ...make("rectangle", 40, 0, 10, 10), id: "c", groupId: "g1" };
+  const grouped = groupElements([a, b, c], ["a", "b"]);
+  assert.ok(grouped.find((e) => e.id === "a").groupId);
+  assert.equal(grouped.find((e) => e.id === "b").groupId, grouped.find((e) => e.id === "a").groupId);
+
+  const expanded = expandIdsToGroups([a, b, c], ["b"]);
+  assert.deepEqual(expanded.sort(), ["b", "c"]);
+  assert.equal(selectedGroupId([a, b, c], ["b", "c"]), "g1");
+
+  const ungrouped = ungroupElements([a, b, c], ["b", "c"]);
+  assert.equal(ungrouped.find((e) => e.id === "b").groupId, undefined);
+  assert.equal(ungrouped.find((e) => e.id === "c").groupId, undefined);
+
+  const [cb, cc] = cloneElements([b, c], 5, 5);
+  assert.ok(cb.groupId && cc.groupId);
+  assert.equal(cb.groupId, cc.groupId);
+  assert.notEqual(cb.groupId, "g1");
 });
 
 const isOrthogonal = (pts) => {

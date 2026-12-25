@@ -76,6 +76,7 @@ Hold **Shift** while drawing for constrained shapes or 15-degree line snapping.
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` | `Cmd+Z` / `Cmd+Shift+Z` |
 | Copy / cut / paste | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | `Cmd+C` / `Cmd+X` / `Cmd+V` |
 | Duplicate | `Ctrl+D` | `Cmd+D` |
+| Group / ungroup | `Ctrl+G` / `Ctrl+Shift+G` | `Cmd+G` / `Cmd+Shift+G` |
 | Select all | `Ctrl+A` | `Cmd+A` |
 | Export | `Ctrl+Shift+E` | `Cmd+Shift+E` |
 | Toggle grid | `Ctrl+'` | `Cmd+'` |
@@ -175,7 +176,6 @@ docs/images/                # README and website preview assets
 
 - Real-time collaboration
 - Arrow binding to shapes
-- Shape grouping
 - Shareable board links
 - Reusable shape libraries
 
