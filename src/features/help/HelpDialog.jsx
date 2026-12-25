@@ -36,6 +36,7 @@ const GROUPS = [
       ["Undo / redo", "Ctrl+Z / Ctrl+Shift+Z"],
       ["Copy, cut, paste", "Ctrl+C / X / V"],
       ["Duplicate", "Ctrl+D"],
+      ["Group / ungroup", "Ctrl+G / Ctrl+Shift+G"],
       ["Select all", "Ctrl+A"],
       ["Delete", "Delete or Backspace"],
       ["Nudge (×10)", "Arrows (+Shift)"],

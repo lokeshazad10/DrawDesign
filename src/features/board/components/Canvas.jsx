@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ELBOW_SNAP, MAX_ZOOM, MIN_ZOOM } from "../lib/constants.js";
 import {
   createElement,
+  expandIdsToGroups,
   findShapeAnchorSide,
   getSelectionBounds,
   hitHandle,
@@ -276,17 +277,21 @@ export default function Canvas({ board, onToast }) {
         let ids = S.selectedIds;
         let collapseTo = null;
         if (e.shiftKey) {
-          if (selIds.has(hit.id)) {
-            board.select(ids.filter((id) => id !== hit.id));
+          const hitIds = expandIdsToGroups(S.elements, [hit.id]);
+          const allSelected = hitIds.every((id) => selIds.has(id));
+          if (allSelected) {
+            board.select(ids.filter((id) => !hitIds.includes(id)));
             return;
           }
-          ids = [...ids, hit.id];
+          ids = [...new Set([...ids, ...hitIds])];
           board.select(ids);
         } else if (!selIds.has(hit.id)) {
-          ids = [hit.id];
+          ids = expandIdsToGroups(S.elements, [hit.id]);
           board.select(ids);
         } else if (ids.length > 1) {
-          collapseTo = hit.id;
+          const groupIds = expandIdsToGroups(S.elements, [hit.id]);
+          const inGroup = hit.groupId && groupIds.every((id) => selIds.has(id));
+          collapseTo = inGroup ? null : hit.id;
         }
         ix.current = {
           mode: "move",
@@ -612,9 +617,12 @@ export default function Canvas({ board, onToast }) {
       case "marquee": {
         const rect = rectFromPoints(cur.start.x, cur.start.y, w.x, w.y);
         overlay.current.marquee = rect;
-        const inside = S.elements
-          .filter((el) => rectContains(rect, getBounds(el)))
-          .map((el) => el.id);
+        const inside = expandIdsToGroups(
+          S.elements,
+          S.elements
+            .filter((el) => rectContains(rect, getBounds(el)))
+            .map((el) => el.id),
+        );
         board.select([...new Set([...cur.base, ...inside])]);
         break;
       }

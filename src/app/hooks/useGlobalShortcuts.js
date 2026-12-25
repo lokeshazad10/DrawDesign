@@ -67,6 +67,11 @@ export function useGlobalShortcuts(
             e.preventDefault();
             currentBoard.duplicate();
             return;
+          case "g":
+            e.preventDefault();
+            if (e.shiftKey) currentBoard.ungroupSelected();
+            else currentBoard.groupSelected();
+            return;
           case "a":
             e.preventDefault();
             currentBoard.setTool("select");
